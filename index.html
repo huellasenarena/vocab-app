@@ -5380,7 +5380,7 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
       const shown = new Set(_freeFiltered);
       if (_freeFiltered.every(w => _freePickOrder.includes(w))) _freePickOrder = _freePickOrder.filter(w => !shown.has(w));
       else _freeFiltered.forEach(w => { if (!_freePickOrder.includes(w)) _freePickOrder.push(w); });
-      renderFreeSearchList(document.getElementById('free-search-input').value);
+      paintFreePicks();
       updateFreeStartBtn();
     }
     function renderFreeSearchList(filter) {
@@ -5393,35 +5393,63 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
       _freeFiltered.sort((a, b) => { const x = at(a), y = at(b); return x === y ? byName(a, b) : (x > y ? -1 : 1); });
       paintFreeAllBtn();
       const list = document.getElementById('free-search-list');
+      list.scrollTop = 0;
+      _freeShown = 0;
       if (_freeFiltered.length === 0) {
         list.innerHTML = `<div id="free-search-empty">${tPrac('rs_none')}</div>`;
         return;
       }
-      list.innerHTML = _freeFiltered.map((w, i) => {
-        const pos = _freePickOrder.indexOf(w);
-        const on  = pos >= 0;
-        // Sous le mot : sa date d'ajout, puis s'il est neuf ou déjà travaillé — dans
-        // ce cas, quand et avec combien d'étoiles. Pour composer une manche, c'est
-        // ce qui dit si l'on choisit un mot à découvrir ou un mot à revoir.
-        const addedAt = wordAddedAt[lc(w)];
-        const seenAt  = lastPracticedOf(w);
-        const parts   = [];
-        if (addedAt) parts.push(escapeHtml(tPrac('sf_meta_added').replace('{d}', agoLabel(addedAt))));
-        if (isNewWord(w)) parts.push(`<em>${tPrac('sess_new_one')}</em>`);
-        else parts.push((seenAt ? escapeHtml(tPrac('sf_meta_seen').replace('{d}', agoLabel(seenAt))) + ' ' : '') + starsHtml(w));
-        const meta = parts.join(' · ');
-        return `<div class="free-pick-row ${on ? 'on' : ''}" onclick="toggleFreePick(${i})">
-          <span class="fp-word">${lc(w)}${meta ? `<span class="fp-meta">${meta}</span>` : ''}</span>
-          <span class="fp-order">${on ? (pos + 1) : ''}</span>
-        </div>`;
-      }).join('');
+      list.innerHTML = '';
+      growFreeList();
+    }
+    // La liste entière compte 8 000 mots : on n'en dessine que FREE_CHUNK à la fois,
+    // la suite quand le défilement approche du bas.
+    const FREE_CHUNK = 80;
+    let _freeShown = 0; // lignes déjà dessinées
+    function growFreeList() {
+      if (_freeShown >= _freeFiltered.length) return;
+      const from = _freeShown;
+      _freeShown = Math.min(from + FREE_CHUNK, _freeFiltered.length);
+      document.getElementById('free-search-list').insertAdjacentHTML('beforeend',
+        _freeFiltered.slice(from, _freeShown).map((w, k) => freeRowHtml(w, from + k)).join(''));
+    }
+    function onFreeListScroll(el) {
+      if (el.scrollTop + el.clientHeight > el.scrollHeight - 800) growFreeList();
+    }
+    // Cocher ne redessine pas la liste : seulement les coches et les numéros.
+    function paintFreePicks() {
+      const pos = new Map(_freePickOrder.map((w, i) => [w, i + 1]));
+      document.querySelectorAll('#free-search-list .free-pick-row').forEach((row, i) => {
+        const n = pos.get(_freeFiltered[i]);
+        row.classList.toggle('on', !!n);
+        row.querySelector('.fp-order').textContent = n || '';
+      });
+      paintFreeAllBtn();
+    }
+    function freeRowHtml(w, i) {
+      const pos = _freePickOrder.indexOf(w);
+      const on  = pos >= 0;
+      // Sous le mot : sa date d'ajout, puis s'il est neuf ou déjà travaillé — dans
+      // ce cas, quand et avec combien d'étoiles. Pour composer une manche, c'est
+      // ce qui dit si l'on choisit un mot à découvrir ou un mot à revoir.
+      const addedAt = wordAddedAt[lc(w)];
+      const seenAt  = lastPracticedOf(w);
+      const parts   = [];
+      if (addedAt) parts.push(escapeHtml(tPrac('sf_meta_added').replace('{d}', agoLabel(addedAt))));
+      if (isNewWord(w)) parts.push(`<em>${tPrac('sess_new_one')}</em>`);
+      else parts.push((seenAt ? escapeHtml(tPrac('sf_meta_seen').replace('{d}', agoLabel(seenAt))) + ' ' : '') + starsHtml(w));
+      const meta = parts.join(' · ');
+      return `<div class="free-pick-row ${on ? 'on' : ''}" onclick="toggleFreePick(${i})">
+        <span class="fp-word">${lc(w)}${meta ? `<span class="fp-meta">${meta}</span>` : ''}</span>
+        <span class="fp-order">${on ? (pos + 1) : ''}</span>
+      </div>`;
     }
     function toggleFreePick(idx) {
       const w = _freeFiltered[idx];
       if (w == null) return;
       const i = _freePickOrder.indexOf(w);
       if (i >= 0) _freePickOrder.splice(i, 1); else _freePickOrder.push(w);
-      renderFreeSearchList(document.getElementById('free-search-input').value);
+      paintFreePicks();
       updateFreeStartBtn();
     }
     function updateFreeStartBtn() {
@@ -12707,7 +12735,7 @@ Reply with ONLY this JSON object, nothing else:
         <button class="filter-btn" onclick="setFreeSearchSort('today')" data-i18n="sf_today">ajoutés aujourd'hui</button>
       </div>
       <button class="btn-ghost" id="free-search-all" onclick="toggleFreeAll()" style="display:none; align-self:flex-start; margin-bottom:0.6rem;"></button>
-      <div id="free-search-list"></div>
+      <div id="free-search-list" onscroll="onFreeListScroll(this)"></div>
       <button class="btn-primary" id="free-search-start" style="margin-top:1rem;"
         onclick="startFreeQueue()" disabled>Commencer</button>
     </div>
