@@ -424,6 +424,9 @@ hr { border: 0; border-top: 1px solid var(--linea-suave); margin: 40px 0; }
     /* ── Header pratique ── */
     .practice-header { width: 100%; display: flex; align-items: center; justify-content: space-between; }
     .header-actions  { display: flex; gap: 1rem; align-items: baseline; }
+    /* « mes révisions à venir » : caché le 2026-12-28 (jamais utilisé), écran intact.
+       Retirer cette règle pour le retrouver. */
+    #revisions-bar, .btn-ghost[data-i18n="btn_revisions"] { display: none !important; }
     /* Liens-boutons du mode libre : séparés par l'espace, pas par des icônes */
     #free-search-bar .btn-ghost { margin-right: 0.9rem; }
 
@@ -2768,16 +2771,16 @@ hr { border: 0; border-top: 1px solid var(--linea-suave); margin: 40px 0; }
       sf_title:         { en: `Search a word`, fr: `Chercher un mot`, es: `Buscar una palabra`, el: `Αναζήτηση λέξης` },
       sf_intro:         { en: `Tick one or more words to practise (in the order chosen), then “start”.`, fr: `Coche un ou plusieurs mots à pratiquer (dans l'ordre choisi), puis « commencer ».`, es: `Marca una o varias palabras para practicar (en el orden elegido) y luego «empezar».`, el: `Διάλεξε μία ή περισσότερες λέξεις (με τη σειρά που θες) και μετά «έναρξη».` },
       sf_filter:        { en: `filter…`, fr: `filtrer…`, es: `filtrar…`, el: `φιλτράρισμα…` },
-      sf_recent:        { en: `seen recently`, fr: `vus récemment`, es: `vistas hace poco`, el: `πρόσφατες` },
-      sf_old:           { en: `oldest`, fr: `les plus anciens`, es: `las más antiguas`, el: `οι πιο παλιές` },
       sf_added:         { en: `added recently`, fr: `ajoutés récemment`, es: `añadidas hace poco`, el: `πρόσφατες προσθήκες` },
+      sf_today:         { en: `added today`, fr: `ajoutés aujourd'hui`, es: `añadidas hoy`, el: `σημερινές προσθήκες` },
+      sf_all:           { en: `select all`, fr: `tout sélectionner`, es: `seleccionar todas`, el: `επιλογή όλων` },
+      sf_none_all:      { en: `deselect all`, fr: `tout désélectionner`, es: `quitar la selección`, el: `αποεπιλογή όλων` },
       sf_meta_added:    { en: `added {d}`, fr: `ajouté {d}`, es: `añadida {d}`, el: `προσθήκη: {d}` },
       sf_meta_seen:     { en: `practised {d}`, fr: `pratiqué {d}`, es: `practicada {d}`, el: `εξάσκηση: {d}` },
       ago_today:        { en: `today`, fr: `aujourd'hui`, es: `hoy`, el: `σήμερα` },
       ago_yesterday:    { en: `yesterday`, fr: `hier`, es: `ayer`, el: `χθες` },
       ago_days:         { en: `{n} days ago`, fr: `il y a {n} jours`, es: `hace {n} días`, el: `πριν από {n} ημέρες` },
       ago_on:           { en: `on {d}`, fr: `le {d}`, es: `el {d}`, el: `στις {d}` },
-      sf_never:         { en: `never seen`, fr: `jamais vus`, es: `nunca vistas`, el: `ποτέ` },
       // Mots à la place des emojis et des symboles (migration vers le style commun, 2026-09-29)
       btn_options:      { en: `options`, fr: `options`, es: `opciones`, el: `επιλογές` },
       mode_prefix:      { en: `mode:`, fr: `mode :`, es: `modo:`, el: `λειτουργία:` },
@@ -3123,9 +3126,18 @@ hr { border: 0; border-top: 1px solid var(--linea-suave); margin: 40px 0; }
       if (!m) return { base: s, note: '' };
       return { base: m[1].trim(), note: m[2].trim() };
     }
+    // Œuvre où le mot a été lu : elle ouvre la note, « enjuto (obra: vanka, flaco) ».
+    // Le titre s'arrête à la première virgule ; le reste est la note de sens.
+    // Jumeau dans worker.js.
+    const WORK_RE = /^(?:obra|œuvre|oeuvre|ouvre|work|έργο)\s*:\s*([^,]*[^,\s])\s*(?:,\s*(.*))?$/iu;
+    function splitWork(note) {
+      const m = String(note || '').trim().match(WORK_RE);
+      return m ? { work: m[1], sense: (m[2] || '').trim() } : { work: '', sense: String(note || '').trim() };
+    }
+    const wordSense = w => splitWork(splitEntry(w).note).sense;
+    const wordWork  = w => splitWork(splitEntry(w).note).work;
     const wordBase = w => splitEntry(w).base;
     const wordNote = w => splitEntry(w).note;
-    const hasNote  = w => !!wordNote(w);
 
     // Libellé du mot cible dans les prompts ET dans le parsing des verdicts :
     // la base seule, sauf si deux entrées de la même session partagent cette
@@ -3152,10 +3164,15 @@ hr { border: 0; border-top: 1px solid var(--linea-suave); margin: 40px 0; }
       const lines = [];
       if (list.some(w => /\s/.test(wordBase(w))))
         lines.push('Some target entries are multi-word expressions: treat each of them as a fixed idiomatic unit with its own global meaning — never interpret them literally word by word. Accept the normal inflections of a fixed expression (conjugated verb, pronoun, agreement), e.g. "hizo el oso" for "hacer el oso".');
-      const noted = list.filter(hasNote);
+      const read = list.filter(wordWork);
+      if (read.length) {
+        lines.push('The learner came across some entries while reading a literary work. The title is only the source: it says nothing about the meaning, and must not be mentioned or alluded to.');
+        read.forEach(w => lines.push(`- "${lc(wordBase(w))}" → read in: "${lc(wordWork(w))}"`));
+      }
+      const noted = list.filter(wordSense);
       if (noted.length) {
         lines.push('The learner attached a note to some entries. A note is a comment about the entry (regional variety, register, intended sense), NOT part of the expression and NOT a word to practice. Take it into account:');
-        noted.forEach(w => lines.push(`- "${lc(wordBase(w))}" → note: "${lc(wordNote(w))}"`));
+        noted.forEach(w => lines.push(`- "${lc(wordBase(w))}" → note: "${lc(wordSense(w))}"`));
       }
       return lines.length ? '\n\n' + lines.join('\n') : '';
     }
@@ -4598,6 +4615,7 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
           if (r && r.word) wordAddedAt[lc(r.word)] = r.created_at || '';
           return r && r.word;
         }).filter(w => w && w.trim());
+        refreshGroups(sheetName);
         for (let i = allWords.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [allWords[i], allWords[j]] = [allWords[j], allWords[i]];
@@ -4855,6 +4873,15 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
       return groupsCache[lang];
     }
 
+    // Le Worker range lui-même les mots d'une œuvre (« obra: … ») : après un ajout
+    // ou un renommage, les groupes déjà chargés sont à relire.
+    function refreshGroups(lang) {
+      if (!groupsCache[lang]) return;
+      loadGroups(lang)
+        .then(() => { if (_startView === 'groups' && currentLang === lang) renderGroupsView(); })
+        .catch(() => {});
+    }
+
     function inSituation() { return practiceMode === 'situation'; }
 
     async function openGroupsPicker() {
@@ -5076,7 +5103,7 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
         <div class="mot-row">
           <span class="mot-w" style="cursor:pointer" onclick="openGroupWords(${g.id})">
             ${escapeHtml(g.name)}${g.kind === 'lot' ? ' ' + tApp('lot_suffix') : ''}
-            ${g.scope ? `<span class="mot-note" style="display:block">${escapeHtml(g.scope)}</span>` : ''}
+            ${g.scope && !g.scope.startsWith('obra:') ? `<span class="mot-note" style="display:block">${escapeHtml(g.scope)}</span>` : ''}
           </span>
           <span class="mot-actions">
             <span style="color:var(--gris);font-size:0.78rem">${g.mastered}/${g.n} ★★★</span>
@@ -5311,9 +5338,10 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
     function closeFreeSearch() {
       document.getElementById('free-search-modal').classList.remove('visible');
     }
-    // Tri de la boîte de recherche. « jamais vus » FILTRE en plus de trier :
-    // c'est la seule des quatre entrées qui réduit la liste.
-    let _freeSort = 'az';
+    // Deux vues : tout, du plus récent au plus ancien, ou seulement les mots ajoutés
+    // aujourd'hui (minuit LOCAL). Les autres tris, jamais utilisés, sont partis le
+    // 2026-12-28.
+    let _freeSort = 'added';
     function setFreeSearchSort(mode) {
       _freeSort = mode;
       document.querySelectorAll('#free-search-sort .filter-btn').forEach(b =>
@@ -5337,29 +5365,33 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
       const p = progressMap[w.toLowerCase()];
       return (p && p.lastPracticed) || '';
     }
+    function addedToday(w) {
+      const d = new Date(String(wordAddedAt[lc(w)] || '').replace(' ', 'T'));
+      return !isNaN(d) && d.toDateString() === new Date().toDateString();
+    }
+    // « tout sélectionner » : seulement dans « ajoutés aujourd'hui » (ailleurs, ce
+    // serait toute la langue). Porte sur les mots AFFICHÉS, donc filtrés.
+    function paintFreeAllBtn() {
+      const btn = document.getElementById('free-search-all');
+      btn.style.display = _freeSort === 'today' && _freeFiltered.length ? '' : 'none';
+      btn.textContent = tPrac(_freeFiltered.every(w => _freePickOrder.includes(w)) ? 'sf_none_all' : 'sf_all');
+    }
+    function toggleFreeAll() {
+      const shown = new Set(_freeFiltered);
+      if (_freeFiltered.every(w => _freePickOrder.includes(w))) _freePickOrder = _freePickOrder.filter(w => !shown.has(w));
+      else _freeFiltered.forEach(w => { if (!_freePickOrder.includes(w)) _freePickOrder.push(w); });
+      renderFreeSearchList(document.getElementById('free-search-input').value);
+      updateFreeStartBtn();
+    }
     function renderFreeSearchList(filter) {
       const q = (filter || '').trim().toLowerCase();
       _freeFiltered = (_freePool || allWords)
         .filter(w => !q || w.toLowerCase().includes(q))
-        .filter(w => _freeSort !== 'never' || !lastPracticedOf(w));
+        .filter(w => _freeSort !== 'today' || addedToday(w));
       const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
-      if (_freeSort === 'added') {
-        const at = w => wordAddedAt[lc(w)] || '';
-        _freeFiltered.sort((a, b) => { const x = at(a), y = at(b); return x === y ? byName(a, b) : (x > y ? -1 : 1); });
-      } else if (_freeSort === 'recent') {
-        _freeFiltered.sort((a, b) => { const x = lastPracticedOf(a), y = lastPracticedOf(b); return x === y ? byName(a, b) : (x > y ? -1 : 1); });
-      } else if (_freeSort === 'old') {
-        // Un mot jamais vu n'est pas « le plus ancien » : il passe en fin.
-        _freeFiltered.sort((a, b) => {
-          const x = lastPracticedOf(a), y = lastPracticedOf(b);
-          if (!x && !y) return byName(a, b);
-          if (!x) return 1;
-          if (!y) return -1;
-          return x === y ? byName(a, b) : (x < y ? -1 : 1);
-        });
-      } else {
-        _freeFiltered.sort(byName);
-      }
+      const at = w => wordAddedAt[lc(w)] || '';
+      _freeFiltered.sort((a, b) => { const x = at(a), y = at(b); return x === y ? byName(a, b) : (x > y ? -1 : 1); });
+      paintFreeAllBtn();
       const list = document.getElementById('free-search-list');
       if (_freeFiltered.length === 0) {
         list.innerHTML = `<div id="free-search-empty">${tPrac('rs_none')}</div>`;
@@ -6528,7 +6560,7 @@ Explain the word or expression: "${lc(wordBase(word))}"${entryContext(word)}
 Rules:
 - Treat it as a word or expression in ${langName}. It may be archaic, obsolete, dialectal, literary, or rare — accept it as such and explain its usage. Do NOT say the word doesn't exist; if it is archaic/obsolete, note it in the register.
 - Identify its genuinely DISTINCT meanings (different senses), most useful/common first, MAXIMUM 3. Do NOT split fine nuances of the same meaning into separate senses. If it has only one meaning, list just one.
-${hasNote(word) ? '- The learner\'s note narrows down what to explain: focus on THAT sense and THAT regional variety. Do not list unrelated senses.\n' : ''}
+${wordSense(word) ? '- The learner\'s note narrows down what to explain: focus on THAT sense and THAT regional variety. Do not list unrelated senses.\n' : ''}
 - Each sense MUST have its own example sentence that clearly illustrates THAT sense in a realistic context.
 
 Structure your response in exactly three sections. Use a ## markdown heading (in ${langName}) before each section, then the content on the next line(s):
@@ -9316,7 +9348,7 @@ Return {"scores": [...]}: ${choices.length} integers, in the same order.`;
     // et reviendra, cette fois sans nouvel appel (l'aveu est mémorisé).
     function renderSessionUnknown(item, why) {
       const esc = item.word.replace(/'/g, "\\'");
-      const fix = hasNote(item.word) ? item.word : `${wordBase(item.word)} ()`;
+      const fix = wordNote(item.word) ? item.word : `${wordBase(item.word)} ()`;
       document.getElementById('session-choices').innerHTML =
         `<p class="session-note">${tPrac('qcm_unknown')}</p>` +
         (why ? `<p class="session-note" style="font-style:italic">${escapeHtml(why)}</p>` : '') +
@@ -10563,6 +10595,7 @@ Return the JSON object {"sentence": "... ___ ...", "form": "...", "why": "..."}.
           const m = motsData.find(x => x.lang === lang && x.word === word);
           if (m) m.word = newWord;
           clearMotGroupsCache();   // la clé du cache porte le mot
+          refreshGroups(lang);
           sortMots();
           renderMots();
         },
@@ -12523,6 +12556,7 @@ Reply with ONLY this JSON object, nothing else:
       const r = await authFetch('/api/words', { method: 'PUT', body: JSON.stringify({ lang: currentLang, oldWord: word, newWord }) });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error?.message || 'erreur');
+      refreshGroups(currentLang);
       // Met à jour l'état local (mot + progression + cache définition)
       const lowOld = word.toLowerCase(), lowNew = newWord.toLowerCase();
       allWords          = allWords.map(w => w === word ? newWord : w);
@@ -12669,12 +12703,10 @@ Reply with ONLY this JSON object, nothing else:
         oninput="renderFreeSearchList(this.value)"
         style="width:100%;box-sizing:border-box;margin-bottom:0.6rem;">
       <div id="free-search-sort" style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.7rem;">
-        <button class="filter-btn active" onclick="setFreeSearchSort('az')">A-Z</button>
-        <button class="filter-btn" onclick="setFreeSearchSort('added')" data-i18n="sf_added">ajoutés récemment</button>
-        <button class="filter-btn" onclick="setFreeSearchSort('recent')" data-i18n="sf_recent">vus récemment</button>
-        <button class="filter-btn" onclick="setFreeSearchSort('old')" data-i18n="sf_old">les plus anciens</button>
-        <button class="filter-btn" onclick="setFreeSearchSort('never')" data-i18n="sf_never">jamais vus</button>
+        <button class="filter-btn active" onclick="setFreeSearchSort('added')" data-i18n="sf_added">ajoutés récemment</button>
+        <button class="filter-btn" onclick="setFreeSearchSort('today')" data-i18n="sf_today">ajoutés aujourd'hui</button>
       </div>
+      <button class="btn-ghost" id="free-search-all" onclick="toggleFreeAll()" style="display:none; align-self:flex-start; margin-bottom:0.6rem;"></button>
       <div id="free-search-list"></div>
       <button class="btn-primary" id="free-search-start" style="margin-top:1rem;"
         onclick="startFreeQueue()" disabled>Commencer</button>

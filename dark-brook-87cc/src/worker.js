@@ -219,7 +219,9 @@ ${lines}`;
 function entryContext(base, note) {
   const parts = [];
   if (/\s/.test(String(base).trim())) parts.push('This entry is a multi-word expression: treat it as a fixed idiomatic unit, never literally word by word.');
-  if (note) parts.push(`The learner added this note about it: "${note}". Take it into account (regional variety, register, intended sense). The note is a comment, NOT part of the expression itself.`);
+  const { work, sense } = splitWork(note);
+  if (work) parts.push(`The learner came across it while reading a literary work titled "${work}". This title is only the source: it says nothing about the meaning.`);
+  if (sense) parts.push(`The learner added this note about it: "${sense}". Take it into account (regional variety, register, intended sense). The note is a comment, NOT part of the expression itself.`);
   return parts.length ? '\n' + parts.join('\n') : '';
 }
 
@@ -506,6 +508,61 @@ function splitEntry(raw) {
   const m = s.match(/^(.*\S)\s+\(([^()]*)\)$/);
   if (!m) return { base: s, note: '' };
   return { base: m[1].trim(), note: m[2].trim() };
+}
+
+// Œuvre où le mot a été lu : elle ouvre la note, « enjuto (obra: vanka, flaco) ».
+// Le titre s'arrête à la première virgule ; le reste est la note de sens.
+// Jumeau dans index.html.
+const WORK_RE = /^(?:obra|œuvre|oeuvre|ouvre|work|έργο)\s*:\s*([^,]*[^,\s])\s*(?:,\s*(.*))?$/iu;
+function splitWork(note) {
+  const m = String(note || '').trim().match(WORK_RE);
+  return m ? { work: m[1], sense: (m[2] || '').trim() } : { work: '', sense: String(note || '').trim() };
+}
+
+// Range un mot dans le groupe de son œuvre, créé au premier mot. Le groupe est
+// reconnu par `scope` = « obra:<titre> », pas par son nom : l'utilisateur peut le
+// renommer sans que le mot suivant en recrée un. `oldWord` (renommage) : le mot
+// quitte le groupe de l'ancienne œuvre si elle a changé.
+// Un échec ici ne fait jamais échouer l'ajout.
+async function fileUnderWork(env, uid, lang, word, oldWord) {
+  try {
+    const workOf = w => splitWork(splitEntry(w).note).work.toLowerCase();
+    const work = workOf(word), old = oldWord ? workOf(oldWord) : '';
+    if (work === old) return;
+    const { results } = await env.DB.prepare(
+      "SELECT id, name, scope FROM groups WHERE user_id = ? AND language = ? AND kind = 'mine'"
+    ).bind(uid, lang).all();
+    const mine = results || [];
+    if (old) {
+      const g = mine.find(x => x.scope === 'obra:' + old);
+      if (g) await env.DB.prepare('DELETE FROM word_groups WHERE user_id = ? AND language = ? AND word = ? AND group_id = ?')
+        .bind(uid, lang, word, g.id).run();
+    }
+    if (!work) return;
+    const scope = 'obra:' + work;
+    let id = mine.find(x => x.scope === scope)?.id;
+    if (!id) {
+      // Un groupe du même nom créé à la main devient celui de l'œuvre.
+      id = mine.find(x => !x.scope && x.name.trim().toLowerCase() === work)?.id;
+      if (id) await env.DB.prepare('UPDATE groups SET scope = ? WHERE id = ? AND user_id = ?').bind(scope, id, uid).run();
+    }
+    if (!id) {
+      const dup = await env.DB.prepare('SELECT id, kind FROM groups WHERE user_id = ? AND language = ? AND name = ?')
+        .bind(uid, lang, work).first();
+      if (dup) await freeHiddenName(env, uid, dup, 'mine');
+      // OR IGNORE puis relecture : deux premiers mots ajoutés en même temps.
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO groups (user_id, language, name, kind, scope, created_at) VALUES (?, ?, ?, 'mine', ?, ?)"
+      ).bind(uid, lang, work, scope, new Date().toISOString()).run();
+      id = (await env.DB.prepare('SELECT id FROM groups WHERE user_id = ? AND language = ? AND name = ?')
+        .bind(uid, lang, work).first())?.id;
+    }
+    if (!id) return;
+    await env.DB.batch([
+      env.DB.prepare('INSERT OR REPLACE INTO word_groups (user_id, language, word, group_id, auto) VALUES (?, ?, ?, ?, 0)').bind(uid, lang, word, id),
+      env.DB.prepare('UPDATE words SET grouped = 1 WHERE user_id = ? AND language = ? AND word = ?').bind(uid, lang, word),
+    ]);
+  } catch (e) { console.error('fileUnderWork', e.message); }
 }
 
 // Le mot lui-même : jeu de caractères étroit (lettres, espaces, apostrophes…).
@@ -917,6 +974,7 @@ export default {
         await env.DB.prepare(
           'INSERT OR IGNORE INTO words (user_id, language, word, created_at) VALUES (?, ?, ?, ?)'
         ).bind(user.id, language, word, new Date().toISOString()).run();
+        await fileUnderWork(env, user.id, language, word);
 
         // Classement automatique ICI et nulle part ailleurs : le mot est rangé
         // quel que soit le client (app, raccourci iPhone, import Kindle). Hors
@@ -1013,6 +1071,7 @@ export default {
           await env.DB.prepare(
             'INSERT OR IGNORE INTO words (user_id, language, word, created_at) VALUES (?, ?, ?, ?)'
           ).bind(auth.uid, lang, word.trim(), new Date().toISOString()).run();
+          await fileUnderWork(env, auth.uid, lang, word.trim());
           return json({ ok: true });
         }
         if (request.method === 'DELETE') {
@@ -1064,6 +1123,8 @@ export default {
               env.DB.prepare('UPDATE words SET grouped = 0 WHERE user_id = ? AND language = ? AND word = ?').bind(auth.uid, nl, nw)
             ])
           ]);
+          // Changement de langue : les rattachements viennent de tomber, on repart de rien.
+          await fileUnderWork(env, auth.uid, nl, nw, nl === lang ? oldWord : null);
           return json({ ok: true });
         }
         return json({ error: { message: 'méthode non supportée' } }, 405);
