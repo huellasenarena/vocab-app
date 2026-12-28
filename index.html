@@ -2494,6 +2494,7 @@ hr { border: 0; border-top: 1px solid var(--linea-suave); margin: 40px 0; }
     const KEY_GRAMMAR          = "vocab_grammar_enabled";
     const KEY_MAX_NEW          = "vocab_max_new_per_day";
     const KEY_ROUND_SIZE       = "vocab_round_size";  // mots par manche, par langue
+    const KEY_GROUP_SIZE       = "vocab_group_size";  // mots par manche de GROUPE, le même pour tous les groupes
     const KEY_ROUND_NEW        = "vocab_round_new";   // mots neufs par MANCHE, par langue
     const KEY_SHOW_TOKENS      = "vocab_show_tokens";
     const KEY_QCM_SHOWN        = "vocab_qcm_shown";   // réponses montrées par QCM (2-4), toutes langues
@@ -8413,7 +8414,7 @@ Write all scenarios and explanations in ${langName}.`;
         ? (plan.waiting === 1 ? tPrac('sess_waiting_one') : tPrac('sess_waiting').replace('{n}', plan.waiting))
         : plan.dueCount ? ''
         : tPrac(doneToday() ? 'sess_due_no_more' : 'sess_due_none');
-      syncGroupDials(); // mêmes réglages : ceux de la page du groupe suivent
+      syncGroupDials(); // les mots restants du jour (compte sans clé) bornent aussi le groupe
     }
 
     // ── Composer la manche (facultatif) ─────────────────────────────────
@@ -8600,41 +8601,27 @@ Write all scenarios and explanations in ${langName}.`;
       if (g) syncGroupDials();
     }
 
-    // Les curseurs du groupe règlent les MÊMES valeurs que ceux du quotidien (choix
-    // du 2026-12-03), bornées par ce que le groupe contient. Même règle que
-    // syncRoundDials : seule la valeur AFFICHÉE est bornée, seul le geste écrit le
-    // réglage ; « mots par manche » s'arrête à ce que la manche peut servir (les mots
-    // déjà travaillés + les neufs du second curseur).
+    // Un seul curseur (2026-12-28) : combien de mots, de 1 à 30, tirés au hasard dans
+    // tout le groupe. Réglage à part de la pratique quotidienne. Seule la valeur
+    // AFFICHÉE est bornée par le groupe ; seul le geste écrit le réglage.
+    const GROUP_SIZE_MAX = 30;
     function groupDialState(g) {
-      const words  = groupMembers(g);
-      const n      = words.length;
-      const fresh  = words.filter(w => isNewWord(w)).length;
-      const worked = n - fresh;
-      const asked  = roundSizeFor(currentLang);
-      const newTop = Math.min(asked, n, fresh, ROUND_NEW_VALUES[ROUND_NEW_VALUES.length - 1]);
-      const nmax   = idxFloor(ROUND_NEW_VALUES, newTop);
-      const nw     = Math.min(ROUND_NEW_VALUES[Math.min(idxFloor(ROUND_NEW_VALUES, roundNew()), nmax)], newTop);
-      const left   = freeWordsLeft();
-      const sizeTop = Math.max(1, Math.min(n, worked + nw, left, ROUND_SIZE_VALUES[ROUND_SIZE_VALUES.length - 1]));
-      const size   = Math.min(asked, sizeTop);
-      const k      = Math.min(size, worked + nw, left); // ce que la manche servira vraiment
-      return { n, nw, nmax, size, sizeTop, k };
+      const n     = groupMembers(g).length;
+      const top   = Math.min(n, GROUP_SIZE_MAX);
+      const asked = parseInt(localStorage.getItem(KEY_GROUP_SIZE)) || 10;
+      const size  = Math.max(1, Math.min(asked, top));
+      return { n, top, size, k: Math.min(size, n, freeWordsLeft()) }; // k : ce que la manche servira vraiment
     }
     function syncGroupDials() {
       const ss = document.getElementById('grp-size-slider');
-      const ns = document.getElementById('grp-new-slider');
-      if (!ss || !ns) return; // avant currentGroup() : syncRoundDials tourne dès le chargement (TDZ)
+      if (!ss) return; // avant currentGroup() : syncRoundDials tourne dès le chargement (TDZ)
       const g  = currentGroup();
       if (!g) return;
       const s  = groupDialState(g);
-      const nw = w => w === 1 ? tPrac('one_word') : `${w} ${tPrac('words_suffix')}`;
-      const smax = idxFloor(ROUND_SIZE_VALUES, s.sizeTop);
-      ss.max = smax; ss.value = idxFloor(ROUND_SIZE_VALUES, s.size);
-      ns.max = s.nmax; ns.value = idxFloor(ROUND_NEW_VALUES, s.nw);
-      ss.classList.toggle('stuck', smax === 0);   ss.disabled = smax === 0;
-      ns.classList.toggle('stuck', s.nmax === 0); ns.disabled = s.nmax === 0;
-      document.getElementById('grp-size-value').textContent = nw(s.size);
-      document.getElementById('grp-new-value').textContent  = nw(s.nw);
+      ss.max = Math.max(1, s.top); ss.value = s.size;
+      ss.classList.toggle('stuck', s.top <= 1); ss.disabled = s.top <= 1;
+      document.getElementById('grp-size-value').textContent =
+        s.size === 1 ? tPrac('one_word') : `${s.size} ${tPrac('words_suffix')}`;
       const btn = document.getElementById('grp-practice-btn');
       if (btn) {
         btn.disabled = !s.k;
@@ -8644,14 +8631,9 @@ Write all scenarios and explanations in ${langName}.`;
       }
     }
     function setGroupRoundSize(val) {
-      localStorage.setItem(KEY_ROUND_SIZE + '_' + currentLang, val);
+      localStorage.setItem(KEY_GROUP_SIZE, val);
       saveSettingsToServer();
-      syncRoundDials(); // qui resynchronise aussi ceux du groupe
-    }
-    function setGroupRoundNew(val) {
-      localStorage.setItem(KEY_ROUND_NEW + '_' + currentLang, val);
-      saveSettingsToServer();
-      syncRoundDials();
+      syncGroupDials();
     }
 
     function groupListHtml(groups) {
@@ -8675,11 +8657,11 @@ Write all scenarios and explanations in ${langName}.`;
       const left  = freeWordsLeft();
       const mastered = words.filter(w => netOf(w) >= 3).length;
       const meta  = groupMeta(words) + (mastered ? ` · ${mastered} ★★★` : '');
-      const dial  = (id, vals, set) => `<div class="round-dial"><div class="round-dial-head">`
-        + `<span>${tPrac(id === 'size' ? 'sess_set_size' : 'sess_set_new')}</span><span id="grp-${id}-value"></span></div>`
-        + `<input type="range" id="grp-${id}-slider" min="0" max="0" step="1" oninput="${set}(${vals}[+this.value])"></div>`;
+      const dial  = `<div class="round-dial"><div class="round-dial-head">`
+        + `<span>${tPrac('sess_set_size')}</span><span id="grp-size-value"></span></div>`
+        + `<input type="range" id="grp-size-slider" min="1" max="1" step="1" oninput="setGroupRoundSize(+this.value)"></div>`;
       const play  = n
-        ? `<div class="grp-dials">${dial('size', 'ROUND_SIZE_VALUES', 'setGroupRoundSize')}${dial('new', 'ROUND_NEW_VALUES', 'setGroupRoundNew')}</div>`
+        ? `<div class="grp-dials">${dial}</div>`
           + `<div class="session-actions"><button class="btn-secondary" id="grp-practice-btn" onclick="practiceGroup()"></button></div>`
           + (limitReached() ? `<p class="session-note" style="margin:0">${tPrac('stored_start')}</p>` : '')
           + (left !== Infinity ? `<p class="session-note" style="margin:0">${left ? tPrac('sess_free_left').replace('{n}', wordsLabel(left)) : tPrac('sess_free_done').replace('{n}', FREE_WORDS_PER_DAY)}</p>` : '')
@@ -8768,32 +8750,17 @@ Write all scenarios and explanations in ${langName}.`;
       if (_startView === 'groups') renderGroupsView();
     }
 
-    // Une manche avec tous les mots du groupe (4 a), mélangés, chacun à son palier.
+    // Une manche de groupe : le nombre demandé, tiré au HASARD COMPLET dans le groupe
+    // (choix du 2026-12-28) — neufs, à revoir ou connus, même ceux déjà faits
+    // aujourd'hui, tous à égalité. Chacun garde l'exercice de son palier.
     // ⚠️ Elle remplace une manche quotidienne laissée en plan : il n'y a qu'une
     // manche reprenable par langue.
-    // Plafonnée à « mots par manche » (2026-11-26 : « jerga » a 123 mots, et une
-    // manche se prépare entière dès le départ). Depuis le 2026-12-03, composée comme
-    // la manche quotidienne, avec ses deux curseurs : les neufs demandés, puis les
-    // mots à revoir, puis les autres au plus près de leur date ; on relance pour
-    // continuer.
-    function groupRoundWords(g) {
-      const { nw, k } = groupDialState(g);
-      const words = groupMembers(g);
-      const byDue = (a, b) => (progressMap[lc(a)]?.nextReview || '').localeCompare(progressMap[lc(b)]?.nextReview || '');
-      const fresh = shuffleInPlace(words.filter(w => isNewWord(w))).slice(0, nw);
-      const old   = words.filter(w => !isNewWord(w));
-      const due   = old.filter(w => progressMap[lc(w)]?.nextReview && isDue(w)).sort(byDue);
-      const rest  = old.filter(w => !due.includes(w)).sort(byDue);
-      return [...fresh, ...due, ...rest].slice(0, k);
-    }
-
     async function practiceGroup() {
       const g = currentGroup(); if (!g) return;
-      const list = limitReached()
-        ? await storedRoundWords(groupMembers(g), groupDialState(g).k)
-        : groupRoundWords(g);
+      // Limite atteinte : même tirage, parmi les mots qui ont une question gardée.
+      const pool = limitReached() ? await storedRoundWords(groupMembers(g), Infinity) : groupMembers(g);
+      const list = shuffleInPlace([...pool]).slice(0, groupDialState(g).k);
       if (!list.length) { if (limitReached()) alert(tPrac('stored_empty')); return; }
-      shuffleInPlace(list);
       clearSavedRound();
       _roundSkipped   = new Set();
       _roundOffset    = 0;
