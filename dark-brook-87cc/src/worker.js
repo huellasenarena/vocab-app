@@ -465,8 +465,7 @@ async function judgeSimilarity(word, note, candidates, lang, env) {
   const prompt = `Language: ${langName}.
 I want to add "${word}" to my vocabulary list.${entryContext(word, note)}
 Existing words: ${candidates.join(', ')}.
-Is "${word}" merely an inflected form of an existing word (same lemma: conjugation, plural, gender, diminutive)?${note ? `
-IMPORTANT: the note means this entry is a deliberately distinct sense. If an existing entry has the same base word but a different (or no) note, they are NOT duplicates — reply "NO".` : ''}
+Is "${word}" merely an inflected form of an existing word (same lemma: conjugation, plural, gender, diminutive)?
 If YES, reply exactly "YES: <existing_word>". If it has distinct vocabulary value, reply "NO".`;
   const res = await callScriptReasoning(prompt, 1500, env, 'low');
   if (res && /^YES:/i.test(res)) return res.replace(/^YES:\s*/i, '').trim();
@@ -902,6 +901,30 @@ export default {
         };
         let language = (lang && lang !== 'auto' && tabMap[lang]) ? tabMap[lang] : null;
 
+        // Mots déjà en base dans cette langue, et doublon éventuel. Deux cas :
+        // - entrée identique → « Doublon », sans recours ;
+        // - même mot, autre note → avertissement SIMILAR, « ajouter quand même »
+        //   possible (« berraco » a trois sens voulus). Comparé SANS la parenthèse et
+        //   sans modèle : le juge avait pour consigne de laisser passer ces cas.
+        let existing = null;
+        const findRepeat = async () => {
+          const { results } = await env.DB.prepare(
+            'SELECT word FROM words WHERE user_id = ? AND language = ?'
+          ).bind(user.id, language).all();
+          existing = results.map(r => (r.word || '').trim());
+          if (existing.some(e => e.toLowerCase() === word)) {
+            return textOut("Doublon : '" + word + "' existe déjà dans " + language + ".");
+          }
+          if (ignoreSim) return null;
+          const same = existing.filter(e => splitEntry(e).base.toLowerCase() === base);
+          return same.length ? textOut('SIMILAR:' + same.join(' · ').replace(/\|/g, '/') + ' | ' + language) : null;
+        };
+        // Langue connue : on répond avant tout appel au modèle.
+        if (language) {
+          const rep = await findRepeat();
+          if (rep) return rep;
+        }
+
         // Sans clé (ni la sienne, ni celle du propriétaire, plafond du jour atteint),
         // aucune vérification IA n'est possible :
         // - langue inconnue → impossible d'ajouter (on ne sait pas où)
@@ -938,16 +961,10 @@ export default {
           }
         }
 
-        // mots existants pour cette langue (D1)
-        const { results } = await env.DB.prepare(
-          'SELECT word FROM words WHERE user_id = ? AND language = ?'
-        ).bind(user.id, language).all();
-        const existing = results.map(r => r.word);
-
-        // 3 — doublon exact (sur le texte complet : « berraco (enojo) » et
-        // « berraco (inteligencia) » sont deux entrées légitimes)
-        if (existing.some(e => (e || '').trim().toLowerCase() === word)) {
-          return textOut("Doublon : '" + word + "' existe déjà dans " + language + ".");
+        // 3 — doublon, quand la langue vient seulement d'être détectée
+        if (!existing) {
+          const rep = await findRepeat();
+          if (rep) return rep;
         }
 
         // similarité (top 5 candidats → juge LLM) — score calculé sur les BASES,

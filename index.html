@@ -2775,6 +2775,11 @@ hr { border: 0; border-top: 1px solid var(--linea-suave); margin: 40px 0; }
       sf_added:         { en: `added recently`, fr: `ajoutés récemment`, es: `añadidas hace poco`, el: `πρόσφατες προσθήκες` },
       sf_today:         { en: `added today`, fr: `ajoutés aujourd'hui`, es: `añadidas hoy`, el: `σημερινές προσθήκες` },
       sf_all:           { en: `select all`, fr: `tout sélectionner`, es: `seleccionar todas`, el: `επιλογή όλων` },
+      sf_all_n:         { en: `all ({n})`, fr: `tous ({n})`, es: `todas ({n})`, el: `όλες ({n})` },
+      sf_unpracticed:   { en: `not practised ({n})`, fr: `pas encore pratiqués ({n})`, es: `sin practicar ({n})`, el: `χωρίς εξάσκηση ({n})` },
+      del_title:        { en: `Delete “{w}” from your list?`, fr: `Supprimer « {w} » de ta liste ?`, es: `¿Eliminar «{w}» de tu lista?`, el: `Διαγραφή «{w}» από τη λίστα σου;` },
+      del_ask_new:      { en: `Do you want a new word in its place?`, fr: `Veux-tu un mot neuf à la place ?`, es: `¿Quieres una palabra nueva en su lugar?`, el: `Θέλεις μια νέα λέξη στη θέση της;` },
+      del_replace:      { en: `delete and replace`, fr: `supprimer et remplacer`, es: `eliminar y reemplazar`, el: `διαγραφή και αντικατάσταση` },
       sf_none_all:      { en: `deselect all`, fr: `tout désélectionner`, es: `quitar la selección`, el: `αποεπιλογή όλων` },
       sf_meta_added:    { en: `added {d}`, fr: `ajouté {d}`, es: `añadida {d}`, el: `προσθήκη: {d}` },
       sf_meta_seen:     { en: `practised {d}`, fr: `pratiqué {d}`, es: `practicada {d}`, el: `εξάσκηση: {d}` },
@@ -5375,7 +5380,23 @@ Write every sentence in ${respLang}. Reply with ONLY this JSON object, nothing e
     function paintFreeAllBtn() {
       const btn = document.getElementById('free-search-all');
       btn.style.display = _freeSort === 'today' && _freeFiltered.length ? '' : 'none';
-      btn.textContent = tPrac(_freeFiltered.every(w => _freePickOrder.includes(w)) ? 'sf_none_all' : 'sf_all');
+      const all  = _freeFiltered.every(w => _freePickOrder.includes(w));
+      // Une partie déjà pratiquée : on choisit entre tout et ce qui reste.
+      const left = _freeSearchFor === 'round' && _freeSort === 'today' ? _freeFiltered.filter(isUnpracticed) : [];
+      const split = left.length > 0 && left.length < _freeFiltered.length;
+      btn.textContent = all ? tPrac('sf_none_all')
+        : split ? tPrac('sf_all_n').replace('{n}', _freeFiltered.length) : tPrac('sf_all');
+      const un = document.getElementById('free-search-unpracticed');
+      un.style.display = split ? '' : 'none';
+      un.textContent   = tPrac('sf_unpracticed').replace('{n}', left.length);
+    }
+    function isUnpracticed(w) { return isNewWord(w) && !practicedToday(w); }
+    // Parmi les mots affichés, ne garde cochés que ceux jamais pratiqués.
+    function pickFreeUnpracticed() {
+      const shown = new Set(_freeFiltered);
+      _freePickOrder = [..._freePickOrder.filter(w => !shown.has(w)), ..._freeFiltered.filter(isUnpracticed)];
+      paintFreePicks();
+      updateFreeStartBtn();
     }
     function toggleFreeAll() {
       const shown = new Set(_freeFiltered);
@@ -8051,6 +8072,7 @@ Write all scenarios and explanations in ${langName}.`;
           // manche continue de remplir la même ligne.
           rid:   _roundLogId, rstart: _roundLogStart, rday: _roundLogDay,
           grp:   _roundGroup, // manche d'un groupe : reprise comme telle
+          own:   _roundOwn,   // manche de mots choisis à la main : idem
           // L'échéance de chaque mot est notée telle qu'elle est AVANT sa réponse :
           // c'est elle qui dira, à la reprise, si le mot a été fait entre-temps.
           // Les questions déjà préparées (`prep`) voyagent avec elle : une reprise,
@@ -8274,6 +8296,7 @@ Write all scenarios and explanations in ${langName}.`;
       sessionOk    = saved.data.ok || 0;
       _roundOffset = saved.done;
       _roundGroup  = saved.data.grp || null;
+      _roundOwn    = !!saved.data.own;
       if (saved.data.rid) {
         _roundLogId = saved.data.rid; _roundLogStart = saved.data.rstart; _roundLogDay = saved.data.rday;
       } else newRoundLog(); // manche sauvée avant l'historique des manches
@@ -8544,6 +8567,9 @@ Write all scenarios and explanations in ${langName}.`;
     let _startView   = 'daily';   // 'daily' | 'groups'
     let _openGroupId = null;      // groupe ouvert sur sa page
     let _roundGroup  = null;      // { id, name } quand la manche est celle d'un groupe
+    let _roundOwn    = false;     // manche faite UNIQUEMENT de mots choisis à la main
+    // Une manche fermée ne prend que ses mots : un mot supprimé n'y est pas remplacé.
+    function roundClosed() { return !!_roundGroup || _roundOwn; }
 
     function toggleStartView() {
       _startView = _startView === 'groups' ? 'daily' : 'groups';
@@ -8766,6 +8792,7 @@ Write all scenarios and explanations in ${langName}.`;
       _roundOffset    = 0;
       _roundComposing = false;
       _roundGroup     = { id: g.id, name: g.name };
+      _roundOwn       = false;
       sessionItems = list.map(w => ({ kind: sessionLevel(w), word: w }));
       newRoundLog();
       sessionIdx = 0;
@@ -8796,7 +8823,7 @@ Write all scenarios and explanations in ${langName}.`;
         return;
       }
       clearSavedRound();
-      _roundSkipped = new Set(); _roundOffset = 0; _roundComposing = false; _roundGroup = null;
+      _roundSkipped = new Set(); _roundOffset = 0; _roundComposing = false; _roundGroup = null; _roundOwn = false;
       sessionItems = shuffleInPlace(words).map(w => ({ kind: sessionLevel(w), word: w }));
       setRoundChosen([]);
       newRoundLog();
@@ -8816,6 +8843,8 @@ Write all scenarios and explanations in ${langName}.`;
       // « quitter ») : on reste sur l'écran de départ, qui le dit.
       if (!sessionItems.length) return void renderSessionStart(true);
       _roundGroup = null;
+      const own = new Set(_roundChosen.map(w => lc(w)));
+      _roundOwn = own.size > 0 && sessionItems.every(it => own.has(lc(it.word)));
       setRoundChosen([]); // consommé : la manche suivante repart du remplissage automatique
       newRoundLog();
       sessionIdx   = 0;
@@ -9294,7 +9323,12 @@ Return {"scores": [...]}: ${choices.length} integers, in the same order.`;
         if (!item.choicesPromise) prefetchItem(sessionIdx);
         pumpPrefetch();
         const _tWait = Date.now();
-        const choices = await item.choicesPromise;
+        const asked   = item.choicesPromise;
+        const choices = await asked;
+        // ⚠️ Le mot a pu quitter la manche (ou sa question être refaite) pendant
+        // l'attente : la dessiner poserait ses réponses sous la question SUIVANTE, et
+        // y répondre plantait en laissant `_sessionBusy` à vrai — manche figée.
+        if (sessionItems[sessionIdx] !== item || item.choicesPromise !== asked) return;
         console.log(`[Séance] attente à l'écran : ${((Date.now() - _tWait) / 1000).toFixed(1)}s`);
         if (choices && choices.error) throw new Error(choices.error);
         // Le modèle ne connaît pas le mot : pas d'exercice, et surtout AUCUNE
@@ -9332,6 +9366,7 @@ Return {"scores": [...]}: ${choices.length} integers, in the same order.`;
       } catch (err) {
         item.choicesPromise = null;
         item.prep = null;
+        if (sessionItems[sessionIdx] !== item) return;
         document.getElementById('session-choices').innerHTML =
           `<p style="color:var(--rojo)">${tPrac('err_prefix')} ${err.message}</p>
            <button class="btn-secondary" style="margin-top:0.5rem" onclick="renderSession()">${tPrac('retry')}</button>`;
@@ -9459,10 +9494,11 @@ Return {"scores": [...]}: ${choices.length} integers, in the same order.`;
       unlockSessionHelp();
       markExamples(exBatchOf(item), { ok: false, answer: '' }); // '' = « je ne sais pas »
       await recordSessionAnswer(item.word, false);
+      _sessionBusy = false;
+      if (sessionItems[sessionIdx] !== item) return; // mot supprimé pendant l'enregistrement
       const stD = document.getElementById('session-stars');
       if (stD) stD.innerHTML = starsHtml(item.word) + sessionDueSuffix(item.word);
       addSessionNextButton();
-      _sessionBusy = false;
     }
 
     async function answerSessionQCM(btn, idx) {
@@ -9481,12 +9517,13 @@ Return {"scores": [...]}: ${choices.length} integers, in the same order.`;
         ? { ok: isCorrect, answer: pickedText }
         : { ok: isCorrect, picked: pickedText });
       await recordSessionAnswer(item.word, isCorrect);
+      _sessionBusy = false;
+      if (sessionItems[sessionIdx] !== item) return; // mot supprimé pendant l'enregistrement
       // La progression vient de bouger : le mot montre son nouvel état tout de suite,
       // étoiles ET prochaine échéance.
       const st = document.getElementById('session-stars');
       if (st) st.innerHTML = starsHtml(item.word) + sessionDueSuffix(item.word);
       addSessionNextButton();
-      _sessionBusy = false;
     }
 
     function sessionNext() {
@@ -10018,9 +10055,11 @@ Return the JSON object {"sentence": "... ___ ...", "form": "...", "why": "..."}.
       pumpPrefetch();
       try {
         if (!item.choicesPromise) prefetchItem(sessionIdx);
-        const d = await item.choicesPromise;
+        const asked = item.choicesPromise;
+        const d = await asked;
+        // on est passé à la suite, ou la question a été refaite, entre-temps
+        if (sessionItems[sessionIdx] !== item || item.choicesPromise !== asked) return;
         if (d && d.error) throw new Error(d.error);
-        if (sessionItems[sessionIdx] !== item) return; // on est passé à la suite entre-temps
         if (d && d.nostore) return renderSessionNoStore(item, 'type-sentence');
         if (item.data !== d) { item.data = d; item.slots = null; }
         if (!item.answered) markItemShown(item);
@@ -10044,6 +10083,7 @@ Return the JSON object {"sentence": "... ___ ...", "form": "...", "why": "..."}.
       } catch (err) {
         item.choicesPromise = null;
         item.prep = null;
+        if (sessionItems[sessionIdx] !== item) return;
         document.getElementById('type-sentence').innerHTML =
           `<p style="color:var(--rojo)">${tPrac('err_prefix')} ${err.message}</p>
            <button class="btn-secondary" style="margin-top:0.5rem" onclick="renderSession()">${tPrac('retry')}</button>`;
@@ -10105,10 +10145,11 @@ Return the JSON object {"sentence": "... ___ ...", "form": "...", "why": "..."}.
       // Réussi avec indice : compte, mais sans étoile (le mot revient demain).
       await recordSessionAnswer(item.word, item.ok, item.ok && item.hints > 0);
       item.histSave = _lastHistSave;
+      _sessionBusy = false;
+      if (sessionItems[sessionIdx] !== item) return; // mot supprimé pendant l'enregistrement
       const st = document.getElementById('session-stars');
       if (st) st.innerHTML = starsHtml(item.word) + sessionDueSuffix(item.word);
       addSessionNextButton();
-      _sessionBusy = false;
     }
     function typeDunno() { checkType(true); }
 
@@ -12193,8 +12234,7 @@ Return ONLY a JSON array of exactly 3 items, no other text:
       const word = _ctxWord;
       closeWordContextMenu();
       if (!word) return;
-      if (!confirm(`Supprimer « ${lc(word)} » de ta liste ?`)) return;
-      await deleteWordFromSheets(word);
+      askDeleteWord(word);
     }
 
     // ── « Vérifier le mot » : le mot existe-t-il vraiment ? ────
@@ -12354,11 +12394,11 @@ Reply with ONLY this JSON object, nothing else:
       }
     });
 
-    async function deleteWordFromSheets(word) {
+    async function deleteWordFromSheets(word, replace = false) {
       try {
         // Supprime le mot (et sa progression) côté D1
         await authFetch('/api/words', { method: 'DELETE', body: JSON.stringify({ lang: currentLang, word }) });
-        await removeWordFromSession(word);
+        await removeWordFromSession(word, replace ? 'new' : 'none');
       } catch (e) {
         alert(`Erreur suppression : ${e.message}`);
       }
@@ -12367,7 +12407,9 @@ Reply with ONLY this JSON object, nothing else:
     // Le mot quitte la langue courante (supprimé ou transféré ailleurs) : on le
     // retire de l'état en mémoire et on pioche un remplaçant pour garder le
     // nombre de cartes demandé par le slider.
-    async function removeWordFromSession(word) {
+    // `repl` (manche quotidienne) : 'new' = un mot neuf prend la place, 'none' = la
+    // manche raccourcit, absent (mot changé de langue) = un mot du même genre.
+    async function removeWordFromSession(word, repl) {
       const wordLow = word.toLowerCase();
       const hadProgress = !!progressMap[wordLow]; // lu AVANT la suppression
       allWords          = allWords.filter(w => w.toLowerCase() !== wordLow);
@@ -12381,7 +12423,7 @@ Reply with ONLY this JSON object, nothing else:
       // cette branche, le mot partait bien de la base et l'écran ne bougeait pas
       // (on croyait le bouton mort), pendant que la fin de la fonction appelait
       // `nextWord()`, qui appartient aux autres modes.
-      if (practiceMode === 'practice') return dropWordFromRound(word, hadProgress);
+      if (practiceMode === 'practice') return dropWordFromRound(word, hadProgress, repl);
 
       // Piocher un remplaçant pour maintenir le nombre de mots (même logique que onSliderChange)
       if (allWords.length > 0 && currentWords.length > 0) {
@@ -12415,6 +12457,10 @@ Reply with ONLY this JSON object, nothing else:
     // Remplaçant d'un mot retiré : du même genre que lui si possible — un mot neuf
     // pour un mot neuf, un rappel pour un rappel — et jamais un mot déjà présent
     // dans la manche.
+    function pickNewForRound(excludeKey) {
+      const w = pickRoundReplacement(excludeKey, 'new');
+      return w && isNewWord(w) ? w : null;
+    }
     function pickRoundReplacement(excludeKey, prefer) {
       const inRound = new Set([excludeKey]);
       sessionItems.forEach(it => inRound.add(lc(it.word)));
@@ -12431,7 +12477,7 @@ Reply with ONLY this JSON object, nothing else:
 
     // Le mot quitte la manche en cours : ses QCM disparaissent, il sort des textes
     // à trous, et l'item courant cède la place au suivant.
-    function dropWordFromRound(word, hadProgress) {
+    function dropWordFromRound(word, hadProgress, mode) {
       const k = lc(word);
       // Un mot qu'on jette n'a pas été appris : il sort du compte des mots neufs
       // du jour, qui ne doit dire que des mots encore en base.
@@ -12442,12 +12488,12 @@ Reply with ONLY this JSON object, nothing else:
         todayNewCount--;
         saveTodayCount(currentLang, todayNewCount);
       }
-      // Un mot pas encore passé est REMPLACÉ sur place : le jeter ne doit pas
-      // raccourcir la manche (ni la journée), il doit juste céder son tour.
+      // Un mot pas encore passé peut être REMPLACÉ sur place : c'est l'utilisateur
+      // qui le dit en le supprimant (cf. askDeleteWord).
       // (La manche sauvegardée est renotée en fin de fonction.)
       const idx = sessionItems.findIndex(it => lc(it.word) === k);
-      if (idx >= sessionIdx && !_roundGroup) { // une manche de groupe ne prend que ses mots
-        const repl = pickRoundReplacement(k, served ? 'new' : 'due');
+      if (idx >= sessionIdx && mode !== 'none' && !roundClosed()) {
+        const repl = mode === 'new' ? pickNewForRound(k) : pickRoundReplacement(k, served ? 'new' : 'due');
         if (repl) sessionItems[idx] = { kind: sessionLevel(repl), word: repl };
       }
 
@@ -12467,9 +12513,38 @@ Reply with ONLY this JSON object, nothing else:
     function deleteCurrentCardWord() { if (currentWords[0]) deleteCardWord(currentWords[0]); }
 
     function deleteCardWord(word) {
-      if (!word) return;
-      if (!confirm(`Supprimer « ${lc(word)} » de ta liste ?`)) return;
-      deleteWordFromSheets(word);
+      if (word) askDeleteWord(word);
+    }
+
+    // ── Fenêtre « supprimer un mot » (2026-12-29) ─────────────────────
+    // Une seule fenêtre : supprimer et remplacer · supprimer · annuler. Le mot neuf
+    // n'est proposé que dans la manche quotidienne, pour un mot pas encore passé, et
+    // s'il en reste un (à la limite de tokens, un mot neuf n'a pas de question gardée).
+    let _delWord = null;
+    function canReplaceInRound(word) {
+      if (practiceMode !== 'practice' || !sessionRunning || roundClosed() || limitReached()) return false;
+      const idx = sessionItems.findIndex(it => lc(it.word) === lc(word));
+      return idx >= sessionIdx && !!pickNewForRound(lc(word));
+    }
+    function askDeleteWord(word) {
+      _delWord = word;
+      const offer = canReplaceInRound(word);
+      document.getElementById('del-title').textContent   = tPrac('del_title').replace('{w}', lc(wordBase(word)));
+      document.getElementById('del-ask').textContent     = offer ? tPrac('del_ask_new') : '';
+      document.getElementById('del-replace').textContent = tPrac('del_replace');
+      document.getElementById('del-replace').style.display = offer ? '' : 'none';
+      document.getElementById('del-only').textContent    = tPrac('act_delete');
+      document.getElementById('del-cancel').textContent  = tPrac('btn_cancel').toLowerCase();
+      document.getElementById('del-modal').classList.add('visible');
+    }
+    function closeDeleteModal() {
+      _delWord = null;
+      document.getElementById('del-modal').classList.remove('visible');
+    }
+    function confirmDeleteWord(replace) {
+      const word = _delWord;
+      closeDeleteModal(); // d'abord : un second appui ne supprime pas deux fois
+      if (word) deleteWordFromSheets(word, replace);
     }
 
     // ── Fenêtre « modifier un mot » ───────────────────────────────────
@@ -12643,6 +12718,19 @@ Reply with ONLY this JSON object, nothing else:
     </div>
   </div>
 
+  <!-- Supprimer un mot (menu « options » de la pratique) -->
+  <div class="modal-overlay" id="del-modal" onclick="if(event.target===this)closeDeleteModal()">
+    <div class="modal-card">
+      <h2 class="modal-title" id="del-title"></h2>
+      <p id="del-ask"></p>
+      <div class="edit-actions" style="flex-wrap:wrap">
+        <button class="btn-secondary" id="del-replace" onclick="confirmDeleteWord(true)"></button>
+        <button class="btn-secondary" id="del-only" onclick="confirmDeleteWord(false)"></button>
+        <button class="btn-secondary" id="del-cancel" onclick="closeDeleteModal()"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="lang-picker-modal" onclick="if(event.target===this)closeLangPicker()">
     <div class="modal-card">
       <button class="modal-close" id="lang-picker-close" onclick="closeLangPicker()" data-i18n="verify_close">fermer</button>
@@ -12701,7 +12789,10 @@ Reply with ONLY this JSON object, nothing else:
         <button class="filter-btn active" onclick="setFreeSearchSort('added')" data-i18n="sf_added">ajoutés récemment</button>
         <button class="filter-btn" onclick="setFreeSearchSort('today')" data-i18n="sf_today">ajoutés aujourd'hui</button>
       </div>
-      <button class="btn-ghost" id="free-search-all" onclick="toggleFreeAll()" style="display:none; align-self:flex-start; margin-bottom:0.6rem;"></button>
+      <div style="display:flex; gap:1.2rem; flex-wrap:wrap;">
+        <button class="btn-ghost" id="free-search-all" onclick="toggleFreeAll()" style="display:none; margin-bottom:0.6rem;"></button>
+        <button class="btn-ghost" id="free-search-unpracticed" onclick="pickFreeUnpracticed()" style="display:none; margin-bottom:0.6rem;"></button>
+      </div>
       <div id="free-search-list" onscroll="onFreeListScroll(this)"></div>
       <button class="btn-primary" id="free-search-start" style="margin-top:1rem;"
         onclick="startFreeQueue()" disabled>Commencer</button>
