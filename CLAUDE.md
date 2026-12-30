@@ -43,6 +43,7 @@ Accueil et ce qu'on ouvre depuis lui = **langue de l'appli** (`tApp`). Tout ce q
 URL `https://dark-brook-87cc.georg-dreym.workers.dev`.
 - Auth : `/auth/signup`, `/auth/login`, `/auth/google` (lie par email), `/me`.
 - `/add` (token perso, sans JWT) : ajout de mot (raccourci iPhone, écran « ajouter », Kindle). Réponses texte `INVALID:… | Langue[ | SUGGEST:…]`, `SIMILAR:…`, `Doublon…`, `Succès…` — le raccourci iPhone les parse, ne pas changer le format. Entonnoir sur `gpt-5.6-luna` low. **Plus de classement automatique en groupes** (arrêté le 2026-11-26).
+  Même mot avec une autre note (parenthèse ignorée) → `SIMILAR:` sans appel au modèle, « ajouter quand même » possible (« berraco » a trois sens voulus) ; pas de rangement dans le groupe de l'œuvre dans ce cas (2026-12-29).
 - `/judge-similar` (Kindle). `/openai-script` (legacy, `X-Worker-Secret`).
 - Données (JWT, filtrées par `user_id`) : `/api/words` (GET/POST/DELETE/PUT renommer ou changer de langue), `/api/progress`, `/api/session`, `/api/history`, `/api/blacklist`, `/api/usage`, `/api/keys`, `/api/settings`, `/api/grammar`, `/api/examples` (+`/mark`), `/api/round` (manche en cours), `/api/round-log` (historique des manches), `/api/groups` (`?kind=mine` = groupes de l'utilisateur **avec leurs mots**), `/api/word-groups`.
 - IA : `/` = OpenAI Responses API, clé en `X-OpenAI-Key` ; sans clé, clé du propriétaire, recadrée (terra, `none`, 16 000 tokens), `FREE_AI_PER_DAY` 40 → 429 `free_limit`.
@@ -77,10 +78,13 @@ Les autres modes (espacé, Situation, libre, image) sont cachés, code intact.
 - **Groupes** (2026-11-26) : créés par l'utilisateur, façon playlist (`renderGroupsView`). « añadir palabras » rouvre le sélecteur « chercher un mot » (`_freeSearchFor = 'group'`). Page du groupe **sans liste des mots**, avec **un seul curseur** (`vocab_group_size`, 1 à 30, commun à tous les groupes, à part du quotidien ; 2026-12-28). « Practicar » = ce nombre de mots tirés au **hasard complet** dans le groupe (ni neufs ni rappels privilégiés, choix de l'utilisateur), `_roundGroup` : pas de remplaçant, pas d'« autre mot neuf », ne marque pas la journée faite. ⚠️ Elle remplace une manche quotidienne laissée en plan (une seule manche reprenable par langue).
 - **Œuvre d'un mot** (2026-12-28) : `enjuto (obra: vanka, flaco)`. Le titre va jusqu'à la première virgule (`splitWork`, jumeau front/Worker). Le Worker range le mot dans le groupe de l'œuvre (`fileUnderWork` : ajout, renommage), créé au besoin et reconnu par `groups.scope = 'obra:<titre>'`, pas par son nom. Les prompts reçoivent le titre comme **source**, à part de la note de sens.
 - **Sélecteur de mots** : deux vues, « añadidas hace poco » (défaut) et « añadidas hoy » (avec « seleccionar todas »). « mis próximos repasos » est caché par une règle CSS.
+  « añadidas hoy » pour une manche, si une partie est déjà pratiquée : « todas (n) » / « sin practicar (n) » (2026-12-29).
+- **Supprimer un mot en pleine manche** (2026-12-29) : une seule fenêtre (`askDeleteWord`), « supprimer et remplacer » (mot neuf) / « supprimer » (la manche raccourcit) / « annuler ». Le remplacement n'est proposé que dans la manche quotidienne : une manche de groupe ou faite **uniquement** de mots choisis à la main (`_roundOwn`, `roundClosed()`) ne prend que ses mots.
 
 ## ⚠️ Pièges qui ont déjà coûté cher
 - **Ne jamais vider `#hint-box.innerHTML`** (seulement `#hint-text`, `#hint-translation`) : sa structure disparaît et la définition ne s'ouvre plus.
 - Une question ne reçoit **qu'une** réponse (`item.answered`) ; un re-rendu redessine l'état répondu sans rien réenregistrer.
+- Après chaque `await` d'une question, revérifier `sessionItems[sessionIdx] === item` : le mot a pu être supprimé entre-temps, et ses réponses se dessinaient sous la question suivante (manche figée, `_sessionBusy` resté vrai).
 - Le minuteur de « second appui = suivant » appartient à **sa** question (garde `sessionItems[sessionIdx] !== mine`).
 - `history.date` est UTC : le client envoie **son** minuit local.
 - Une valeur de curseur **affichée** (bornée par le stock) ne se persiste jamais ; seul le geste de l'utilisateur écrit le réglage.
